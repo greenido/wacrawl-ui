@@ -20,7 +20,8 @@ import {
   type MediaItem,
 } from '../api/client';
 import { Card, CardTitle, Skeleton } from '../components/ui/Card';
-import { MediaPlaceholder, useMediaError } from '../components/ui/MediaPlaceholder';
+import { MediaPlaceholder } from '../components/ui/MediaPlaceholder';
+import { useMediaError } from '../hooks/useMediaError';
 import { formatBytes, formatDateTime, formatNumber, cn } from '../lib/utils';
 import {
   friendlyMediaLabel,
