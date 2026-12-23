@@ -13,6 +13,8 @@ export default tseslint.config(
       'apps/web/public/**',
       'test-results/**',
       'playwright-report/**',
+      // Git worktrees are separate checkouts; linting them repeats every finding.
+      '.claude/**',
     ],
   },
 

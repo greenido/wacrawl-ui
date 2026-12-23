@@ -8,7 +8,8 @@ import {
   type MediaPreviewKind,
 } from '../lib/messageMedia';
 import { Highlight } from './ui/Highlight';
-import { MediaPlaceholder, useMediaError } from './ui/MediaPlaceholder';
+import { useMediaError } from '../hooks/useMediaError';
+import { MediaPlaceholder } from './ui/MediaPlaceholder';
 
 const URL_SPLIT_RE = /(https?:\/\/[^\s]+)/gi;
 
