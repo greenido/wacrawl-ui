@@ -55,3 +55,13 @@ export const ARCHIVE_SCHEMA_SQL = `
     media_size INTEGER
   );
 `;
+
+/**
+ * The full-text table wacrawl keeps inside the archive, filled from the messages
+ * already there. For fixtures and the demo only: in a real archive wacrawl owns it.
+ */
+export const ARCHIVE_FTS_SQL = `
+  CREATE VIRTUAL TABLE messages_fts USING fts5(text, chat, sender, media);
+  INSERT INTO messages_fts (rowid, text, chat, sender, media)
+  SELECT rowid, COALESCE(text, ''), chat_name, sender_name, media_type FROM messages;
+`;

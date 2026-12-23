@@ -128,6 +128,30 @@ describe('GET /api/stats/* caching', () => {
     await expect(after.json()).resolves.toMatchObject({ totalMessages: 7 });
   });
 
+  it('notices a sync that is still in the write-ahead log', async () => {
+    const writer = new Database(dbPath);
+    writer.pragma('journal_mode = WAL');
+    writer.pragma('wal_autocheckpoint = 0');
+    try {
+      const before = await fetch(`${baseUrl}/api/stats/overview`);
+      const staleEtag = before.headers.get('etag')!;
+      const { totalMessages } = await before.json();
+      const mainFile = fs.statSync(dbPath);
+
+      writer.prepare(`
+        INSERT INTO messages (source_pk, chat_jid, msg_id, ts, from_me, text, raw_type)
+        VALUES (100, 'alice@s.whatsapp.net', 'in-wal', 1700500001, 1, 'small sync', 0)
+      `).run();
+      expect(fs.statSync(dbPath).mtimeMs).toBe(mainFile.mtimeMs);
+
+      const after = await fetch(`${baseUrl}/api/stats/overview`, { headers: { 'If-None-Match': staleEtag } });
+      expect(after.status).toBe(200);
+      await expect(after.json()).resolves.toMatchObject({ totalMessages: totalMessages + 1 });
+    } finally {
+      writer.close();
+    }
+  });
+
   it('returns standardized error envelopes for /api/messages/:id/offset', async () => {
     const invalidRes = await fetch(`${baseUrl}/api/messages/not-a-number/offset`);
     expect(invalidRes.status).toBe(400);

@@ -8,7 +8,7 @@ import { getResolvedPaths } from '../runtimePaths.js';
  * archive is opened read-only, so a result stays valid until the DB file changes.
  *
  * Two things can invalidate an entry:
- *   - the archive fingerprint (path + mtime + size) changes — a re-sync, or the
+ *   - the archive fingerprint (path + mtime + size, WAL included) changes — a re-sync, or the
  *     user pointing the dashboard at a different DB via Settings;
  *   - the time bucket rolls over — period windows like "last week" are relative
  *     to now, so entries expire after STATS_CACHE_TTL_MS.
@@ -22,11 +22,21 @@ const MAX_ENTRIES = 100;
 const cache = new Map<string, unknown>();
 let currentPrefix = '';
 
+/**
+ * A small import can sit entirely in the WAL and leave the main file untouched
+ * until a checkpoint. An empty WAL counts as none: merely opening the archive
+ * creates one, and that changes nothing.
+ */
+function walFingerprint(primaryDb: string): string {
+  const stat = fs.statSync(`${primaryDb}-wal`, { throwIfNoEntry: false });
+  return stat?.size ? `${stat.mtimeMs}:${stat.size}` : '-';
+}
+
 function archiveFingerprint(): string {
   const { primaryDb } = getResolvedPaths();
   try {
     const stat = fs.statSync(primaryDb);
-    return `${primaryDb}:${stat.mtimeMs}:${stat.size}`;
+    return `${primaryDb}:${stat.mtimeMs}:${stat.size}:wal:${walFingerprint(primaryDb)}`;
   } catch {
     return `${primaryDb}:unavailable`;
   }

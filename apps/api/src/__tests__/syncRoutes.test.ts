@@ -15,9 +15,10 @@ let plainDbPath: string;
 let syncedDbPath: string;
 let argsLogPath: string;
 
-const bins: Record<'ok' | 'failing' | 'slow', string> = {
+const bins: Record<'ok' | 'failing' | 'blocked' | 'slow', string> = {
   ok: '',
   failing: '',
+  blocked: '',
   slow: '',
 };
 
@@ -85,6 +86,10 @@ beforeAll(async () => {
     'echo "sync: syncing WhatsApp Desktop snapshot"\n'
     + 'echo "source contains multiple WhatsApp account identities and cannot be imported safely" >&2\n'
     + 'exit 1',
+  );
+  bins.blocked = writeFakeBin(
+    'wacrawl-blocked',
+    'echo "open sqlite snapshot source: open /tmp/ChatStorage.sqlite: operation not permitted" >&2\nexit 1',
   );
   bins.slow = writeFakeBin('wacrawl-slow', 'sleep 1\nexit 0');
 
@@ -219,6 +224,16 @@ describe('POST /api/sync', () => {
 
     expect(job.error).toContain('multiple WhatsApp account identities');
     expect(job.hint).toContain('--adopt-source');
+  });
+
+  it('points at Full Disk Access when macOS blocks the WhatsApp files', async () => {
+    process.env.WACRAWL_BIN = bins.blocked;
+
+    await startSyncRequest();
+    const job = await waitForJobState('failed');
+
+    expect(job.error).toContain('operation not permitted');
+    expect(job.hint).toContain('Full Disk Access');
   });
 
   it('reports a missing CLI instead of hanging', async () => {

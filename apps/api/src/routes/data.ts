@@ -7,7 +7,6 @@ import { mediaResponseHeaders, resolveArchiveMediaPath } from '../lib/mediaFsPat
 import { nameLikePattern, parseLimit, parseOffset, unixSecondsToIso } from '../lib/query.js';
 import { parseSearchFilters, type SearchFilterParams } from '../lib/searchFilters.js';
 import { toCsv, type CsvColumn } from '../lib/csv.js';
-import { ARCHIVE_FTS_TABLE, attachSearchIndex, hasArchiveFtsTable, SIDECAR_FTS_TABLE, SIDECAR_SCHEMA } from '../lib/searchIndex.js';
 import type { ChatSummary, ListResponse, MediaItem, MessageSummary, PersonSummary, SearchResult } from '../types.js';
 
 interface CountRow {
@@ -405,26 +404,37 @@ const SEARCH_JOINS_SQL = `
   ${contactLeftJoins('sender_contacts', 'messages.sender_jid')}
 `;
 
-/** Where an FTS query can run: `from` goes in FROM, `name` in MATCH and snippet(). */
-interface FtsSource {
-  from: string;
-  name: string;
-}
-
 /**
- * The dashboard's own sidecar index first, then wacrawl's FTS table inside the
- * archive. Either may be absent, and the sidecar is missing while it builds.
+ * Rows matching `@ftsQuery` in the index wacrawl maintains inside the archive,
+ * plus messages whose chat or sender has a contact name with a word starting
+ * with the query. wacrawl indexes the names stored on each message, which are
+ * not always the contact name the dashboard shows.
  */
-function ftsSources(db: Database): FtsSource[] {
-  const sources: FtsSource[] = [];
-  if (attachSearchIndex(db)) {
-    sources.push({ from: `${SIDECAR_SCHEMA}.${SIDECAR_FTS_TABLE}`, name: SIDECAR_FTS_TABLE });
-  }
-  if (hasArchiveFtsTable(db)) {
-    sources.push({ from: `main.${ARCHIVE_FTS_TABLE}`, name: ARCHIVE_FTS_TABLE });
-  }
-  return sources;
-}
+const FTS_MATCHES_SQL = `
+  WITH fts AS MATERIALIZED (
+    SELECT rowid, snippet(messages_fts, -1, '', '', '...', 20) AS snippet
+    FROM messages_fts
+    WHERE messages_fts MATCH @ftsQuery
+  ),
+  named AS MATERIALIZED (
+    SELECT contacts.jid, contacts.lid
+    FROM contacts
+    WHERE ' ' || ${contactDisplayNameSql('contacts', false)} LIKE @namePrefix ESCAPE '\\'
+  ),
+  named_jids AS MATERIALIZED (
+    SELECT jid FROM named
+    UNION
+    SELECT lid FROM named WHERE lid IS NOT NULL AND lid <> ''
+  ),
+  matched AS (
+    SELECT rowid, snippet FROM fts
+    UNION ALL
+    SELECT messages.rowid, NULL
+    FROM messages
+    WHERE (chat_jid IN (SELECT jid FROM named_jids) OR sender_jid IN (SELECT jid FROM named_jids))
+      AND messages.rowid NOT IN (SELECT rowid FROM fts)
+  )
+`;
 
 type SearchParams = SearchFilterParams & { q?: unknown; limit?: unknown; offset?: unknown };
 
@@ -455,22 +465,18 @@ function runSearch(params: SearchParams, limit: number, offset: number, db: Data
   }
 
   const ftsQuery = buildFtsQuery(query);
-  for (const fts of ftsQuery ? ftsSources(db) : []) {
+  if (ftsQuery) {
+    const matchBindings = { ...bindings, ftsQuery, namePrefix: `% ${nameLikePattern(query)!.slice(1)}` };
     try {
       const total = (db.prepare(`
+        ${FTS_MATCHES_SQL}
         SELECT COUNT(*) AS count
-        FROM ${fts.from}
-        JOIN messages ON messages.rowid = ${fts.name}.rowid
-        WHERE ${fts.name} MATCH @ftsQuery ${andFilters}
-      `).get({ ...bindings, ftsQuery }) as CountRow).count;
+        FROM matched
+        JOIN messages ON messages.rowid = matched.rowid
+        WHERE 1 = 1 ${andFilters}
+      `).get(matchBindings) as CountRow).count;
       const rows = db.prepare(`
-        WITH matched AS (
-          SELECT
-            rowid,
-            snippet(${fts.name}, -1, '', '', '...', 20) AS snippet
-          FROM ${fts.from}
-          WHERE ${fts.name} MATCH @ftsQuery
-        )
+        ${FTS_MATCHES_SQL}
         SELECT
           ${SEARCH_COLUMNS_SQL},
           matched.snippet AS snippet
@@ -480,11 +486,11 @@ function runSearch(params: SearchParams, limit: number, offset: number, db: Data
         WHERE 1 = 1 ${andFilters}
         ORDER BY ts DESC, messages.rowid DESC
         LIMIT @limit OFFSET @offset
-      `).all({ ...bindings, ftsQuery, limit, offset }) as SearchMessageRow[];
+      `).all({ ...matchBindings, limit, offset }) as SearchMessageRow[];
 
       return formatSearchResults(rows, query, limit, offset, total);
     } catch {
-      // An FTS table of an unexpected shape: try the next source, then LIKE.
+      // An older archive with no FTS table, or one of another shape: use LIKE.
     }
   }
 
