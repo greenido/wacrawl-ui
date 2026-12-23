@@ -1,17 +1,14 @@
-import fs from 'node:fs';
 import type Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
+import { ARCHIVE_FTS_SQL } from '../lib/archiveSchema.js';
 import { getChatMessages, getChats, getMediaItems, getPeople, searchMessages } from '../routes/data.js';
 import { createIndexedTestDb, createTestDb } from './testDb.js';
 
 let db: Database.Database | null = null;
-let tmpDir: string | null = null;
 
 afterEach(() => {
   db?.close();
   db = null;
-  if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
-  tmpDir = null;
 });
 
 describe('data queries', () => {
@@ -97,19 +94,55 @@ describe('data queries', () => {
     expect(results.data[0].snippet.toLowerCase()).toContain('family');
   });
 
-  it('uses the sidecar search index when it is available', () => {
-    ({ db, dir: tmpDir } = createIndexedTestDb());
+  it('uses the search index inside the archive when there is one', () => {
+    db = createIndexedTestDb();
 
     // Terms anywhere in the message: only FTS can answer this, LIKE needs the phrase.
     expect(searchMessages({ q: 'hello update', limit: '10' }, db).data.map((result) => result.msgId)).toEqual(['m1']);
 
-    // Contact names are indexed too, under the chat they belong to.
+    // The index has no contact names; they still find the chat they belong to.
     const results = searchMessages({ q: 'example', limit: '10' }, db);
     expect(results.data).toHaveLength(3);
     expect(results.data.every((result) => result.chatJid === 'alice@s.whatsapp.net')).toBe(true);
     expect(results.data[0]).toMatchObject({
       msgId: 'm6',
       chatName: 'Alice',
+    });
+  });
+
+  it('counts a message once when both its text and its contact name match', () => {
+    db = createIndexedTestDb();
+
+    const results = searchMessages({ q: 'alice', limit: '10' }, db);
+    expect(results.data.map((result) => result.msgId)).toEqual(['m6', 'm2', 'm1']);
+    expect(results.pagination.total).toBe(3);
+  });
+
+  it('matches contact names from the start of a word, not the middle', () => {
+    db = createIndexedTestDb();
+
+    expect(searchMessages({ q: 'builder' }, db).data.map((result) => result.msgId)).toEqual(['m3']);
+    expect(searchMessages({ q: 'uilder' }, db).pagination.total).toBe(0);
+  });
+
+  it('does not match the WhatsApp ID of a sender with no name', () => {
+    db = createTestDb();
+    db.prepare(`
+      INSERT INTO messages (source_pk, chat_jid, chat_name, msg_id, sender_jid, ts, from_me, text, raw_type)
+      VALUES (7, 'family@g.us', 'Family', 'unnamed', '15550100@s.whatsapp.net', 1700500000, 0, 'good morning', 0)
+    `).run();
+    db.exec(ARCHIVE_FTS_SQL);
+
+    expect(searchMessages({ q: 'what' }, db).pagination.total).toBe(0);
+  });
+
+  it('finds the media titles wacrawl indexes', () => {
+    db = createIndexedTestDb();
+    db.prepare("UPDATE messages_fts SET text = text || ' Quarterly Budget' WHERE rowid = 2").run();
+
+    expect(searchMessages({ q: 'quarterly' }, db).data[0]).toMatchObject({
+      msgId: 'm2',
+      snippet: expect.stringContaining('Quarterly Budget'),
     });
   });
 

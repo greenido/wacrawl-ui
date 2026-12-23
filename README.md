@@ -2,7 +2,7 @@
 
 > *Your WhatsApp history, finally looked at by someone other than you at 2 a.m.*
 
-A local analytics dashboard for the SQLite archive produced by [wacrawl](https://github.com/steipete/wacrawl). It answers the questions you never asked out loud: who texts you first, who ghosts you, which group chat is really a monologue, and exactly how many times you've sent 😂 this year. (It's a lot. We've seen your data. Well, *we* haven't. That's the point.)
+A local analytics dashboard for the SQLite archive produced by [wacrawl](https://github.com/openclaw/wacrawl). It answers the questions you never asked out loud: who texts you first, who ghosts you, which group chat is really a monologue, and exactly how many times you've sent 😂 this year. (It's a lot. We've seen your data. Well, *we* haven't. That's the point.)
 
 You can read more about it [here](https://greenido.dev/2026/05/21/unlock-whatsapp-data-with-local-analytics-dashboard/).
 
@@ -30,7 +30,7 @@ Keep your archive somewhere else?
 WACRAWL_DB=/path/to/wacrawl.db npx wacrawl-dashboard@latest
 ```
 
-No archive yet? Install [wacrawl](https://github.com/steipete/wacrawl) and run `wacrawl sync` first. The dashboard reads the archive; it doesn't create it.
+No archive yet? Install [wacrawl](https://github.com/openclaw/wacrawl) and run `wacrawl sync` first. The dashboard reads the archive; it doesn't create it.
 
 ### Just looking?
 
@@ -116,7 +116,7 @@ A Wrapped-style recap for any year in your archive (`/years/:year`): headline to
 ### 🔎 Search
 
 - Full-text search (FTS5) over message content, chat names and sender names. Queries are debounced and start after two characters, or run with no text at all once a filter is set.
-- **The search index is the dashboard's own file, never part of your archive.** See [Search index](#-search-index).
+- **Search uses the index wacrawl keeps in your archive.** See [Search index](#-search-index).
 - **Export the results.** **CSV** or **JSON** saves every match for the current query and filters, not just the loaded page, up to 20,000 messages (newest first). Cells that a spreadsheet would run as a formula (`=`, `+`, `-`, `@`) are written as text, because anyone in a chat can type one.
 - **Filters, kept in the URL.** Chat, sender (including yourself), media type, rolling period, date range, weekday and hour, read in your timezone. Results show the total count, load 50 more at a time, and highlight the matched terms.
 - `GET /api/search` takes `q`, `chat`, `sender` (a JID or `me`), `contact` (both directions with one person, as Top Contacts counts them), `mediaType` (a type or `any`), `period`, `from`, `to`, `hour`, `weekday` and `timeZone`. Invalid values return a `400`.
@@ -135,7 +135,7 @@ A Wrapped-style recap for any year in your archive (`/years/:year`): headline to
 - The **Refresh button** runs `wacrawl sync` to import new messages, then reloads every panel. The icon spins while the import runs and the button is disabled, so impatient double-clicks do nothing.
 - A **"Synced 3 hours ago"** stamp, read from the archive's own `sync_state` table.
 - **Automatic refresh** when the app opens, and when the tab regains focus after five or more minutes hidden. Automatic refresh only *refetches*. It never starts an import, so nothing writes to your archive behind your back.
-- **Errors are shown, not swallowed.** If `wacrawl sync` refuses (most often with `source contains multiple WhatsApp account identities`), you see the CLI's own message and the next step. The dashboard never passes `--adopt-source` for you, because that flag rewrites which account owns the archive, and that's your call.
+- **Errors are shown, not swallowed.** If `wacrawl sync` refuses (most often with `source contains multiple WhatsApp account identities`), you see the CLI's own message and the next step. The dashboard never passes `--adopt-source` for you, because that flag rewrites which account owns the archive, and that's your call. If macOS blocks access to WhatsApp's files (`operation not permitted`), give **Full Disk Access** to the app you start the dashboard from.
 - Only one import runs at a time. A second request waits for the first rather than starting a competing writer.
 - **The archive is derived data.** The `wacrawl` CLI owns every write; the dashboard only reads. Treat the WhatsApp source, not the archive, as your source of truth.
 
@@ -163,7 +163,7 @@ We've taken more care with this than your group chat takes with spoilers.
 
 - The API listens on **`127.0.0.1` only**. When it serves the dashboard itself (`npx wacrawl-dashboard`), only that dashboard's own origin may call it, so a site on another local port can't read your archive. Under `npm run dev` and `npm run preview`, any loopback origin is allowed, because the UI comes from Vite on a port that can move.
 - **Attachments can't run in the dashboard.** Photos, video, audio and PDFs open in the browser. Anything else, including HTML and SVG, downloads instead, because anyone can send you a file and the API serves it from the same origin as your archive.
-- The archive is opened **read-only**. `/api/health` reports whether the DB is readable and which paths it resolved. The search index is a separate file the dashboard writes itself; it never touches the archive.
+- The archive is opened **read-only**. `/api/health` reports whether the DB is readable and which paths it resolved. Search uses the index wacrawl keeps inside it.
 - Routes that change state (`POST /api/sync`, and saving or resetting paths under `/api/settings/paths`) require an **`X-Wacrawl-Request: 1`** header. CORS stops a cross-origin page from *reading* a response, but not from *sending* a simple POST. A non-simple header forces a preflight, and the origin check rejects it. The CLI is spawned without a shell and with a fixed argument list.
 - Archive paths come only from `.env` and the saved Settings. No request can point the server at another database.
 - **The dashboard can't be framed.** The page is served with `X-Frame-Options: DENY` and a Content-Security-Policy (`frame-ancestors 'none'`, scripts from its own origin only), so another site can't load it in a hidden frame and trick you into clicking Refresh or Save.
@@ -232,7 +232,6 @@ Copy `apps/api/.env.example` to `apps/api/.env` (and optionally `apps/web/.env.e
 | `WACRAWL_CHAT_DB` / `WACRAWL_CONTACTS_DB` | Explicit paths to `ChatStorage.sqlite` and `ContactsV2.sqlite` |
 | `WACRAWL_MEDIA_ROOT` | Folder with downloaded media (often `…/Message/Media`). Relative archive paths resolve against it |
 | `WACRAWL_PATHS_FILE` | JSON file for UI-saved overrides. Default: `~/.wacrawl/dashboard-paths.json` |
-| `WACRAWL_SEARCH_INDEX` | The dashboard's search index file. Default: `dashboard-index.db` next to the paths file, so `~/.wacrawl/dashboard-index.db` (and inside the throwaway folder under `--demo`) |
 | `WACRAWL_BIN` | Path to the `wacrawl` executable if it's not on `PATH` |
 | `WACRAWL_DISABLE_SYNC` | Set to `1` and Refresh only reloads data. It never spawns `wacrawl sync` |
 | `WACRAWL_DEMO` | Set by `--demo`; turns on the **Demo data** badge. You shouldn't need to set it yourself |
@@ -249,23 +248,13 @@ WACRAWL_DB=/path/to/wacrawl.db npm run dev -w @wacrawl/api
 
 ## 🔎 Search index
 
-Search runs on an SQLite FTS5 index that the dashboard keeps in **its own file**, `~/.wacrawl/dashboard-index.db` by default (`WACRAWL_SEARCH_INDEX` moves it). Your archive stays read-only: the index is built from a read-only connection and attached, read-only too, when a search runs. Nothing is added to or dropped from the archive, so it can't clash with the `messages_fts` table that wacrawl 0.3.9+ maintains on its own.
+Search uses the `messages_fts` table that wacrawl builds and updates on every import, so new messages are searchable as soon as a **Refresh** finishes. The dashboard adds matches on contact names, and never writes to the archive.
 
-- **Built for you.** On first start, and whenever the archive changes (its path, size or modification time, including the WAL), the API rebuilds the index in the background. A successful **Refresh** rebuilds it too.
-- **Never in the way.** The build works through the archive in small batches and yields between them, so the dashboard stays responsive on a large archive. Until the new index is ready, search uses wacrawl's own `messages_fts` if the archive has one, and a plain `LIKE` scan if not: slower, but complete.
-- **Disposable.** Delete the file whenever you like; it comes back on the next start. It is roughly the size of your message text.
-
-To build it ahead of time, without starting the server:
-
-```bash
-npm run optimize-db -w @wacrawl/api
-```
-
-(Prefix it with `WACRAWL_DB=/path/to/wacrawl.db` to index another archive.) Earlier versions of `optimize-db` wrote indexes and a `messages_fts` table *into the archive*; it no longer does. If you ran it before, wacrawl's next import is free to replace that table, and the dashboard doesn't depend on it.
+An archive from an older wacrawl may not have that table. Search still works there with a plain `LIKE` scan, which is slower and matches the exact phrase instead of each word. Upgrade wacrawl and sync once to get the index.
 
 ## 🙏 Credits
 
-Built on top of [wacrawl](https://github.com/steipete/wacrawl) by Peter Steinberger, which does the hard part of getting your messages out of WhatsApp. This project just stares at them thoughtfully and makes charts.
+Built on top of [wacrawl](https://github.com/openclaw/wacrawl) by Peter Steinberger, which does the hard part of getting your messages out of WhatsApp. This project just stares at them thoughtfully and makes charts.
 
 ## License
 

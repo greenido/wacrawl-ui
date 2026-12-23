@@ -4,7 +4,6 @@ import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
-import Database from 'better-sqlite3';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { escapeCsvCell, toCsv } from '../lib/csv.js';
 import { exportSearchResults, SEARCH_EXPORT_MAX_ROWS } from '../routes/data.js';
@@ -180,16 +179,5 @@ describe('GET /api/search/export', () => {
 
     const badFilter = await fetch(`${baseUrl}/api/search/export?from=yesterday`);
     expect(badFilter.status).toBe(400);
-  });
-
-  it('never wrote to the archive while serving and indexing it', async () => {
-    const { waitForSearchIndex, searchIndexStatus } = await import('../lib/searchIndex.js');
-    await waitForSearchIndex();
-    const archive = new Database(process.env.WACRAWL_DB!, { readonly: true });
-    const tables = archive.prepare("SELECT name FROM sqlite_master WHERE name LIKE '%fts%'").pluck().all();
-    archive.close();
-
-    expect(tables).toEqual([]);
-    expect(searchIndexStatus(process.env.WACRAWL_DB!).state).toBe('ready');
   });
 });

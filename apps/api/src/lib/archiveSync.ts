@@ -1,7 +1,6 @@
 import { spawn } from 'node:child_process';
 
 import { closeDb, getDb } from '../db.js';
-import { rebuildSearchIndex } from './searchIndex.js';
 import { clearStatsCache } from './statsCache.js';
 
 /**
@@ -48,6 +47,14 @@ const MULTI_IDENTITY_HINT =
 
 const MISSING_BINARY_HINT =
   'Install the wacrawl CLI and make sure it is on PATH, or point WACRAWL_BIN at the executable.';
+
+/** EPERM's wording: macOS privacy protection, not ordinary file permissions. */
+const MACOS_PRIVACY_PATTERN = /operation not permitted/i;
+
+const MACOS_PRIVACY_HINT =
+  'macOS is blocking access to WhatsApp\u2019s files. Turn on Full Disk Access for the app that runs the dashboard '
+  + '(Terminal, iTerm, etc.) in System Settings \u2192 Privacy & Security \u2192 Full Disk Access, '
+  + 'then quit that app and start the dashboard from it again.';
 
 const idleJob: SyncJobStatus = {
   state: 'idle',
@@ -119,9 +126,6 @@ export function startSync(dbPath: string): { started: boolean; job: SyncJobStatu
       // cached stat was computed from the old contents.
       closeDb();
       clearStatsCache();
-      // New messages are not searchable through the old index; until the
-      // rebuild lands, search falls back rather than missing them.
-      void rebuildSearchIndex(dbPath);
     }
 
     job = {
@@ -198,10 +202,16 @@ function runWacrawlSync(dbPath: string): Promise<SyncOutcome> {
       settle({
         ok: false,
         error: summarize(output) || `wacrawl sync exited with code ${code}.`,
-        hint: MULTI_IDENTITY_PATTERN.test(output) ? MULTI_IDENTITY_HINT : null,
+        hint: hintFor(output),
       });
     });
   });
+}
+
+function hintFor(output: string): string | null {
+  if (MULTI_IDENTITY_PATTERN.test(output)) return MULTI_IDENTITY_HINT;
+  if (MACOS_PRIVACY_PATTERN.test(output)) return MACOS_PRIVACY_HINT;
+  return null;
 }
 
 /**
